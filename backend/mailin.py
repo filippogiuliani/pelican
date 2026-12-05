@@ -3,9 +3,13 @@
 Pelican reads a dedicated mailbox over IMAP every minute (no port to open on the server):
   PELICAN_INBOX_ADDRESS     the address people forward to, shown in the app (e.g. archivio@example.com)
   PELICAN_IMAP_HOST / _PORT (993) / _USER / _PASSWORD / _FOLDER (INBOX)
+  PELICAN_IMAP_SECURITY     ssl | starttls | none (default: ssl on 993, starttls otherwise; none only for a mail
+                            server on the same private network, e.g. your own Dovecot in the same Docker network)
   PELICAN_IMAP_DONE_FOLDER  optional: handled messages are moved there (otherwise they are only marked as read)
   PELICAN_IMAP_REQUIRE_AUTH 1 (default): accept only messages whose sender passed SPF or DKIM, according to the
                             Authentication-Results header added by the receiving mail server
+
+New emails are found by UID, not by the read mark: one opened first in a webmail is imported all the same.
 
 Who can send: the email address of a Pelican account, or one of the extra addresses a user added. The documents go
 to that user's (first) family. Unknown senders are ignored and get no answer (no backscatter). Known senders get one
@@ -29,6 +33,7 @@ from famkit import mail
 ADDRESS = os.environ.get('PELICAN_INBOX_ADDRESS', '').strip()
 HOST = os.environ.get('PELICAN_IMAP_HOST', '')
 PORT = int(os.environ.get('PELICAN_IMAP_PORT', '993'))
+SECURITY = os.environ.get('PELICAN_IMAP_SECURITY', '').strip().lower() or ('ssl' if PORT == 993 else 'starttls')
 USER = os.environ.get('PELICAN_IMAP_USER', '')
 PASSWORD = os.environ.get('PELICAN_IMAP_PASSWORD', '')
 FOLDER = os.environ.get('PELICAN_IMAP_FOLDER', 'INBOX')
@@ -223,12 +228,47 @@ def _quote(name):
     return '"' + name.replace('\\', '\\\\').replace('"', '\\"') + '"'
 
 
+def _uids(box, criteria):
+    typ, data = box.uid('SEARCH', None, criteria)
+    if typ != 'OK':
+        raise RuntimeError(f'SEARCH {criteria}: {data}')
+    return sorted(int(u) for u in (data[0] or b'').split())
+
+
+def _new_uids(box):
+    """The messages to read: those after the last one read (by UID). The first time (or when the server rebuilt the
+    folder) the unread ones, as before. Returns (uids as bytes, finish(first failed uid or None))."""
+    key = f'{USER}@{HOST}/{FOLDER}'.lower()
+    try:
+        uidvalidity = int((box.response('UIDVALIDITY')[1] or [b'0'])[0] or 0)
+    except (AttributeError, TypeError, ValueError):
+        uidvalidity = 0
+    with db.transaction() as conn:
+        row = conn.execute('SELECT uidvalidity, last_uid FROM mail_cursor WHERE mailbox = ?', (key,)).fetchone()
+    if row and uidvalidity and row['uidvalidity'] == uidvalidity:
+        last = row['last_uid']
+        uids = [u for u in _uids(box, f'UID {last + 1}:*') if u > last]
+        top = max(uids, default=last)
+    else:
+        uids = _uids(box, 'UNSEEN')
+        top = max(_uids(box, 'ALL'), default=0)
+
+    def finish(failed):
+        # a failed one is tried again next time (those after it too: already imported, they are recognized)
+        upto = failed - 1 if failed else top
+        if uidvalidity:
+            with db.transaction() as conn:
+                conn.execute('INSERT INTO mail_cursor (mailbox, uidvalidity, last_uid) VALUES (?, ?, ?) ON CONFLICT (mailbox) '
+                             'DO UPDATE SET uidvalidity = excluded.uidvalidity, last_uid = excluded.last_uid', (key, uidvalidity, upto))
+    return [str(u).encode() for u in uids], finish
+
+
 def check_mailbox():
-    """Read the unread messages once. Errors are kept in the status shown on the Family page."""
+    """Read the new messages once. Errors are kept in the status shown on the Family page."""
     _status['last_check'] = datetime.datetime.now().isoformat(timespec='seconds')
     try:
-        box = imaplib.IMAP4_SSL(HOST, PORT, timeout=60) if PORT == 993 else imaplib.IMAP4(HOST, PORT, timeout=60)
-        if PORT != 993:
+        box = imaplib.IMAP4_SSL(HOST, PORT, timeout=60) if SECURITY == 'ssl' else imaplib.IMAP4(HOST, PORT, timeout=60)
+        if SECURITY == 'starttls':
             box.starttls()
         try:
             box.login(USER, PASSWORD)
@@ -239,8 +279,9 @@ def check_mailbox():
             moved_error = None
             if DONE_FOLDER and not done:
                 moved_error = f'folder {DONE_FOLDER} not found and cannot be created'
-            typ, data = box.uid('SEARCH', None, 'UNSEEN')
-            for uid in (data[0] or b'').split():
+            uids, finish = _new_uids(box)
+            failed = None
+            for uid in uids:
                 typ, parts = box.uid('FETCH', uid, '(BODY.PEEK[])')
                 raw = next((p[1] for p in parts if isinstance(p, tuple)), None)
                 if raw is None:
@@ -251,6 +292,7 @@ def check_mailbox():
                     # Leave it unread: it will be tried again at the next check, and the error is visible
                     traceback.print_exc()
                     _status['last_error'] = 'message_failed'
+                    failed = failed or int(uid)
                     continue
                 box.uid('STORE', uid, '+FLAGS', '(\\Seen)')
                 if done:
@@ -261,6 +303,7 @@ def check_mailbox():
                         moved_error = f'cannot move to {done}: {(resp or [b""])[0]!r}'[:200]
             if done:
                 box.expunge()
+            finish(failed)
             if moved_error:
                 raise RuntimeError(moved_error)   # the messages were imported: only the move failed, shown on Family
         finally:

@@ -106,9 +106,20 @@ class FakeIMAP:
     def select(self, folder):
         return 'OK', [b'1']
 
+    def response(self, what):
+        return what, [b'42']
+
     def uid(self, cmd, *args):
         if cmd == 'SEARCH':
-            return 'OK', [b' '.join(k for k in self.messages if k not in self.seen)]
+            crit = args[1]
+            if crit == 'UNSEEN':
+                found = [k for k in self.messages if k not in self.seen]
+            elif crit == 'ALL':
+                found = list(self.messages)
+            else:                                                   # "UID n:*"
+                low = int(crit.split()[1].split(':')[0])
+                found = [k for k in self.messages if int(k) >= low]
+            return 'OK', [b' '.join(found)]
         if cmd == 'FETCH':
             return 'OK', [(b'1 (BODY[] {n}', self.messages[args[0]]), b')']
         if cmd == 'STORE':
@@ -126,6 +137,19 @@ def test_mailbox_check(family, monkeypatch):
     monkeypatch.setattr(mailin, 'HOST', 'imap.example.com')
     mailin.check_mailbox()
     assert fake.seen == {b'7', b'8'} and mailin._status['last_error'] is None
+    assert len(ok(family.c.get('/api/imports'))['items']) == 2
+
+
+def test_an_email_read_elsewhere_first_is_imported_all_the_same(family, monkeypatch):
+    fake = FakeIMAP({b'7': email_with([pdf()])})
+    monkeypatch.setattr(mailin.imaplib, 'IMAP4_SSL', fake)
+    monkeypatch.setattr(mailin, 'HOST', 'imap.example.com')
+    mailin.check_mailbox()
+    fake.messages[b'9'] = email_with([pdf('c.pdf', 'altro')], message_id='<m9@x>')
+    fake.seen.add(b'9')                                     # someone opened it in a webmail before Pelican's turn
+    mailin.check_mailbox()
+    assert len(ok(family.c.get('/api/imports'))['items']) == 2
+    mailin.check_mailbox()                                  # nothing new: nothing again
     assert len(ok(family.c.get('/api/imports'))['items']) == 2
 
 

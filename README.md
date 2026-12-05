@@ -83,6 +83,9 @@ Pelican reads it every minute over IMAP (nothing to open on the server). Accepte
 plus the extra addresses each person adds on the Family page; anything else is ignored without answering. With
 `PELICAN_IMAP_REQUIRE_AUTH=1` (default) a message is accepted only if your mail server says SPF or DKIM passed
 (`Authentication-Results`), so a forged sender cannot drop files into the archive. Answers and summaries need SMTP.
+New emails are found by UID, not by the read mark: you can open the mailbox in a webmail now and then, an email
+read there before Pelican's turn is imported all the same. `PELICAN_IMAP_SECURITY` (`ssl`, `starttls`, `none`)
+when the mail server is your own on the same private network (e.g. a Dovecot in the same Docker network).
 
 ### Backup to the NAS (Borg)
 Pelican makes a consistent database copy every night by itself. `scripts/backup-to-nas.sh`, run on the host, sends

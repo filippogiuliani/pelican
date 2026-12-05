@@ -147,6 +147,13 @@ CREATE TABLE IF NOT EXISTS mail_seen (
     outcome TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+-- How far the reading of the import mailbox got (by UID): an email opened elsewhere first (a webmail shows it as
+-- read) is imported all the same
+CREATE TABLE IF NOT EXISTS mail_cursor (
+    mailbox TEXT PRIMARY KEY,
+    uidvalidity INTEGER NOT NULL,
+    last_uid INTEGER NOT NULL
+);
 -- Personal API tokens (the iPhone Shortcut, scripts): only the hash is stored
 CREATE TABLE IF NOT EXISTS api_tokens (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
