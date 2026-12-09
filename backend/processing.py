@@ -17,6 +17,7 @@ OCR_TIMEOUT = int(os.environ.get('PELICAN_OCR_TIMEOUT', '180'))  # seconds per p
 MAX_TEXT_PAGES = 300
 MAX_OCR_PAGES = 40
 OCR_DPI = 300
+OSD_SURE = 2.0  # Tesseract's orientation confidence from which a page is turned without double-checking
 MAX_RENDER = 5000
 PREVIEW_WIDTH = 640
 MIN_PAGE_TEXT = 25  # a PDF page with less embedded text than this is scanned with OCR
@@ -79,11 +80,74 @@ def clean_text(s):
 
 # ---------- OCR ----------
 
+def _flatten(img):
+    """Transparent parts on white: converted to grey they would turn black, hiding black text."""
+    from PIL import Image
+    if img.mode in ('RGBA', 'LA', 'PA') or (img.mode == 'P' and 'transparency' in img.info):
+        img = img.convert('RGBA')
+        white = Image.new('RGB', img.size, 'white')
+        white.paste(img, mask=img.getchannel('A'))
+        return white
+    return img
+
+
+def _tesseract(path, *args):
+    try:
+        return subprocess.run(['tesseract', path, 'stdout', *args], capture_output=True, timeout=OCR_TIMEOUT)
+    except FileNotFoundError:
+        raise ProcessingError('ocr_unavailable', 'tesseract is not installed')
+    except subprocess.TimeoutExpired:
+        raise ProcessingError('ocr_timeout', f'more than {OCR_TIMEOUT}s for one page')
+
+
+def _orientation(path):
+    """(degrees clockwise that make the page upright, confidence) from Tesseract's orientation detection.
+    (0, 0) when there is too little text to tell."""
+    r = _tesseract(path, '--psm', '0')
+    out = r.stdout.decode(errors='replace')
+    rotate = re.search(r'Rotate: (\d+)', out)
+    confidence = re.search(r'Orientation confidence: ([\d.]+)', out)
+    if r.returncode != 0 or not rotate or not confidence:
+        return 0, 0.0
+    return int(rotate.group(1)) % 360, float(confidence.group(1))
+
+
+def _word_confidence(path):
+    """Tesseract's mean confidence over the words it reads (0–100): low for text read upside down."""
+    r = _tesseract(path, '-l', OCR_LANGS, '--psm', '3', 'tsv')
+    confs = []
+    for line in r.stdout.decode(errors='replace').splitlines()[1:]:
+        cols = line.split('\t')
+        if len(cols) == 12 and cols[11].strip():
+            try:
+                confs.append(float(cols[10]))
+            except ValueError:
+                pass
+    return sum(confs) / len(confs) if confs else 0.0
+
+
+def _upright(gray, path):
+    """Saves at path the page turned upright. A photo taken sideways or upside down, without the EXIF
+    orientation (WhatsApp and many emails drop it), would read as gibberish."""
+    degrees, confidence = _orientation(path)
+    if not degrees:
+        return
+    turned = gray.rotate(-degrees, expand=True, fillcolor=255)
+    if confidence >= OSD_SURE:
+        turned.save(path)
+        return
+    # Unsure (little text): read it both ways, keep the one Tesseract reads more confidently
+    other = path[:-4] + '-turned.png'
+    turned.save(other)
+    if _word_confidence(other) > _word_confidence(path):
+        os.replace(other, path)
+
+
 def ocr_image(img):
     """Text of a PIL image with Tesseract (Italian + English)."""
     from PIL import ImageOps
     img = ImageOps.exif_transpose(img)
-    gray = img.convert('L')
+    gray = _flatten(img).convert('L')
     # Small photos read badly: scale them up
     if max(gray.size) < 1600:
         f = 1600 / max(gray.size)
@@ -91,20 +155,15 @@ def ocr_image(img):
     with tempfile.TemporaryDirectory(prefix='pelican-ocr-') as tmp:
         path = os.path.join(tmp, 'page.png')
         gray.save(path)
-        try:
-            r = subprocess.run(['tesseract', path, 'stdout', '-l', OCR_LANGS, '--psm', '3'],
-                               capture_output=True, timeout=OCR_TIMEOUT)
-        except FileNotFoundError:
-            raise ProcessingError('ocr_unavailable', 'tesseract is not installed')
-        except subprocess.TimeoutExpired:
-            raise ProcessingError('ocr_timeout', f'more than {OCR_TIMEOUT}s for one page')
+        _upright(gray, path)
+        r = _tesseract(path, '-l', OCR_LANGS, '--psm', '3')
     if r.returncode != 0:
         raise ProcessingError('ocr_failed', r.stderr.decode(errors='replace')[-400:])
     return r.stdout.decode('utf-8', errors='replace')
 
 
 def _jpeg(img, width=PREVIEW_WIDTH):
-    img = img.convert('RGB')
+    img = _flatten(img).convert('RGB')
     if img.width > width:
         img = img.resize((width, max(1, int(img.height * width / img.width))))
     out = io.BytesIO()

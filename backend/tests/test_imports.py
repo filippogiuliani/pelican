@@ -47,6 +47,24 @@ def test_photo_is_read_with_ocr(family):
 
 
 @needs_tesseract
+@pytest.mark.parametrize('degrees', [90, 180, 270])
+def test_photo_taken_sideways_or_upside_down_is_read(family, degrees):
+    # no EXIF orientation (WhatsApp, many emails): Tesseract's orientation detection turns it upright
+    lines = ['REFERTO ESAME SANGUE', 'Emocromo completo', 'Laboratorio analisi cliniche', 'Data del prelievo']
+    imp = family.upload(text_image(lines, fmt='JPEG', rotate=degrees), 'IMG_5678.jpg')
+    doc = ok(family.c.get(f"/api/documents/{imp['document_id']}"))
+    assert 'EMOCROMO' in doc['ocr_text'].upper()
+
+
+@needs_tesseract
+def test_transparent_png_is_read(family):
+    # transparent parts used to turn black: black text on black
+    imp = family.upload(text_image(['RICEVUTA DI PAGAMENTO', 'Importo pagato'], transparent=True), 'ricevuta.png')
+    doc = ok(family.c.get(f"/api/documents/{imp['document_id']}"))
+    assert 'RICEVUTA' in doc['ocr_text'].upper()
+
+
+@needs_tesseract
 def test_scanned_pdf_is_read_with_ocr(family):
     imp = family.upload(scanned_pdf(['CONTRATTO DI LOCAZIONE', 'Canone mensile']), 'contratto.pdf')
     doc = ok(family.c.get(f"/api/documents/{imp['document_id']}"))

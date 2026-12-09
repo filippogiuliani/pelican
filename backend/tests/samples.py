@@ -42,16 +42,19 @@ def pdf_with_text(lines, pages=1):
     return out.getvalue()
 
 
-def text_image(lines, fmt='PNG', size=(1400, 900)):
-    """A white image with big black text, like a photo of a page."""
+def text_image(lines, fmt='PNG', size=(1400, 900), rotate=0, transparent=False):
+    """A white image with big black text, like a photo of a page.
+    rotate: degrees counterclockwise, as a photo taken sideways; transparent: black text on a transparent background."""
     from PIL import Image, ImageDraw, ImageFont
-    img = Image.new('RGB', size, 'white')
+    img = Image.new('RGBA', size, (0, 0, 0, 0)) if transparent else Image.new('RGB', size, 'white')
     d = ImageDraw.Draw(img)
     font = ImageFont.load_default(size=48)
     y = 60
     for line in lines:
         d.text((60, y), line, fill='black', font=font)
         y += 80
+    if rotate:
+        img = img.rotate(rotate, expand=True, fillcolor=(0, 0, 0, 0) if transparent else 'white')
     out = io.BytesIO()
     img.save(out, fmt)
     return out.getvalue()
