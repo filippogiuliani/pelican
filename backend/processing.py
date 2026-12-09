@@ -17,6 +17,9 @@ OCR_TIMEOUT = int(os.environ.get('PELICAN_OCR_TIMEOUT', '180'))  # seconds per p
 MAX_TEXT_PAGES = 300
 MAX_OCR_PAGES = 40
 OCR_DPI = 300
+# Black and white decided area by area (Sauvola), not with one threshold for the whole image: in a phone photo
+# with a shadow over part of the sheet, one threshold kept only the boldest heading and lost the rest
+THRESHOLD = ('-c', 'thresholding_method=2')
 OSD_SURE = 2.0  # Tesseract's orientation confidence from which a page is turned without double-checking
 MAX_RENDER = 5000
 PREVIEW_WIDTH = 640
@@ -114,7 +117,7 @@ def _orientation(path):
 
 def _word_confidence(path):
     """Tesseract's mean confidence over the words it reads (0–100): low for text read upside down."""
-    r = _tesseract(path, '-l', OCR_LANGS, '--psm', '3', 'tsv')
+    r = _tesseract(path, '-l', OCR_LANGS, '--psm', '3', *THRESHOLD, 'tsv')
     confs = []
     for line in r.stdout.decode(errors='replace').splitlines()[1:]:
         cols = line.split('\t')
@@ -156,7 +159,7 @@ def ocr_image(img):
         path = os.path.join(tmp, 'page.png')
         gray.save(path)
         _upright(gray, path)
-        r = _tesseract(path, '-l', OCR_LANGS, '--psm', '3')
+        r = _tesseract(path, '-l', OCR_LANGS, '--psm', '3', *THRESHOLD)
     if r.returncode != 0:
         raise ProcessingError('ocr_failed', r.stderr.decode(errors='replace')[-400:])
     return r.stdout.decode('utf-8', errors='replace')
