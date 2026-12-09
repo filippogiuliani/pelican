@@ -3,7 +3,8 @@
   import { del, get, post, put } from '../lib/api.js';
   import { app, loadFacets, showError, toast } from '../lib/store.svelte.js';
   import { t } from '../lib/i18n.svelte.js';
-  import { CATEGORIES, amountInput, categoryName, expiryInfo, fmtSize, reasonText, typeSuggestions } from '../lib/docs.js';
+  import { CATEGORIES, amountInput, categoryName, expiryInfo, fmtSize, isFileTitle, reasonText, suggestedType,
+    typeSuggestions } from '../lib/docs.js';
   import { fmtDate } from '../lib/date.js';
   import Sheet from './Sheet.svelte';
   import Icon from './Icon.svelte';
@@ -92,6 +93,41 @@
     onclose();
   }
 
+  // Filing suggestions (backend/suggest.py): shown while the field is still empty in the form; a tap fills it in,
+  // nothing is saved until Save
+  const suggestions = $derived.by(() => {
+    const s = doc?.suggestions ?? {};
+    if (!form || doc.deleted_at) return [];
+    const out = [];
+    const add = (field, label, shown, value, from) => out.push({ field, label, shown, value, from });
+    const person = app.me.people.find((p) => p.id === s.person_id?.value);
+    if (s.category && !form.category) add('category', t('doc.category'), categoryName(s.category.value), s.category.value, s.category.from);
+    if (person && !form.person_id) add('person_id', t('doc.person'), person.name, person.id, s.person_id.from);
+    const type = suggestedType(s.doc_type?.value);
+    if (type && !form.doc_type) add('doc_type', t('doc.type'), type, type, s.doc_type.from);
+    if (s.issuer && !form.issuer) add('issuer', t('doc.issuer'), s.issuer.value, s.issuer.value, s.issuer.from);
+    if (s.doc_date && !form.doc_date) add('doc_date', t('doc.date'), fmtDate(s.doc_date.value), s.doc_date.value, s.doc_date.from);
+    if (s.expiry_date && !form.expiry_date) add('expiry_date', t('doc.expiry'), fmtDate(s.expiry_date.value), s.expiry_date.value, s.expiry_date.from);
+    if (s.amount_cents && !form.amount) add('amount', t('doc.amount'), amountInput(s.amount_cents.value), amountInput(s.amount_cents.value), s.amount_cents.from);
+    // a title from the type and the issuer, while it is still the file's name
+    const issuer = form.issuer || s.issuer?.value || '';
+    const kind = form.doc_type || type;
+    if (isFileTitle(form.title, doc.file_name) && (kind || issuer)) {
+      const title = [kind, issuer].filter(Boolean).join(' – ');
+      add('title', t('doc.title'), title, title, 'text');
+    }
+    return out;
+  });
+  function takeSuggestion(x) {
+    form[x.field] = x.value;
+  }
+  function takeAll() {
+    // the title last: it is made from the type and the issuer just taken
+    for (const x of suggestions.filter((x) => x.field !== 'title')) takeSuggestion(x);
+    const title = suggestions.find((x) => x.field === 'title');
+    if (title) form.title = [form.doc_type, form.issuer].filter(Boolean).join(' – ') || title.value;
+  }
+
   const types = $derived(typeSuggestions(form?.category, app.facets?.doc_types ?? []));
   const exp = $derived(expiryInfo(doc?.expiry_date));
   const fileUrl = $derived(`/api/documents/${id}/file`);
@@ -131,6 +167,24 @@
             <span class="grow"><b>{t('doc.to_fix')}:</b> {reasonText(doc.review_reason)}. {t('doc.to_fix_hint')}</span></div>
         {:else if doc.status === 'processing'}
           <div class="banner"><Icon name="refresh" size={16} /><span class="grow">{t('doc.processing_hint')}</span></div>
+        {/if}
+
+        {#if suggestions.length && doc.status !== 'processing'}
+          <div class="suggest">
+            <div class="row">
+              <Icon name="sparkle" size={16} />
+              <span class="grow small"><b>{t('suggest.title')}</b> <span class="muted">{t('suggest.hint')}</span></span>
+              {#if suggestions.length > 1}<button class="btn sm" onclick={takeAll}>{t('suggest.take_all')}</button>{/if}
+            </div>
+            <div class="chips">
+              {#each suggestions as x (x.field)}
+                <button type="button" class="chip" onclick={() => takeSuggestion(x)}
+                  title={x.from === 'previous' ? t('suggest.from_previous') : t('suggest.from_text')}>
+                  <span class="muted">{x.label}:</span> {x.shown}{#if x.from === 'previous'} <span class="muted">↺</span>{/if}
+                </button>
+              {/each}
+            </div>
+          </div>
         {/if}
 
         <label class="field"><span class="label">{t('doc.title')}</span>
@@ -266,4 +320,7 @@
   .self { align-self: flex-start; }
   .more { border-top: 1px solid var(--line); padding-top: 10px; }
   .danger { color: var(--danger); }
+  .suggest { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px dashed var(--primary);
+    border-radius: var(--r-sm); }
+  .suggest .row { align-items: center; gap: 8px; }
 </style>

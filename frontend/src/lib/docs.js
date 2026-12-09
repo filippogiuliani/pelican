@@ -35,6 +35,41 @@ const TYPES = {
   },
 };
 
+/** The types the server can suggest from a document's text (backend/suggest.py), in each language. */
+const SUGGESTED_TYPES = {
+  it: {
+    id_card: "Carta d'identità", passport: 'Passaporto', licence: 'Patente', health_card: 'Tessera sanitaria', f24: 'F24',
+    cu: 'Certificazione Unica (CU)', tax_return: 'Modello 730', isee: 'ISEE', payslip: 'Busta paga', bank_statement: 'Estratto conto',
+    transfer: 'Contabile bonifico', car_tax: 'Bollo auto', car_insurance: 'Polizza RC auto', fine: 'Multa', tari: 'TARI', imu: 'IMU',
+    condo: 'Spese condominiali', bill_power: 'Bolletta luce', bill_gas: 'Bolletta gas', bill_water: 'Bolletta acqua',
+    bill_internet: 'Bolletta internet', blood_test: 'Esami del sangue', report: 'Referto', prescription: 'Ricetta',
+    pharmacy: 'Scontrino farmacia', medical_invoice: 'Fattura medica', insurance_receipt: 'Quietanza', invoice: 'Fattura',
+    receipt: 'Ricevuta', till_receipt: 'Scontrino', warranty: 'Garanzia',
+  },
+  en: {
+    id_card: 'ID card', passport: 'Passport', licence: 'Driving licence', health_card: 'Health card', f24: 'F24 payment',
+    cu: 'Income statement (CU)', tax_return: 'Tax return (730)', isee: 'ISEE', payslip: 'Payslip', bank_statement: 'Bank statement',
+    transfer: 'Transfer receipt', car_tax: 'Car tax', car_insurance: 'Car insurance', fine: 'Fine', tari: 'Waste tax',
+    imu: 'Property tax', condo: 'Condominium fees', bill_power: 'Electricity bill', bill_gas: 'Gas bill', bill_water: 'Water bill',
+    bill_internet: 'Internet bill', blood_test: 'Blood test', report: 'Medical report', prescription: 'Prescription',
+    pharmacy: 'Pharmacy receipt', medical_invoice: 'Medical invoice', insurance_receipt: 'Premium receipt', invoice: 'Invoice',
+    receipt: 'Receipt', till_receipt: 'Receipt', warranty: 'Warranty',
+  },
+};
+
+/** The text of a suggested type: {key} from the document's text, or {text} chosen for an earlier document. */
+export function suggestedType(value) {
+  if (!value) return '';
+  if (value.text) return value.text;
+  return (SUGGESTED_TYPES[language.id] ?? SUGGESTED_TYPES.it)[value.key] ?? '';
+}
+
+/** The title a document gets from its file name (as backend/imports.py title_from_name): still to be given a real one. */
+export function isFileTitle(title, fileName) {
+  const base = (fileName ?? '').split('/').pop().replace(/\.[^.]*$/, '').replaceAll('_', ' ').trim().slice(0, 200) || 'Documento';
+  return title === base;
+}
+
 /** Types to suggest: the family's own first, then the typical ones of the category. */
 export function typeSuggestions(category, own = []) {
   const lang = TYPES[language.id] ?? TYPES.it;

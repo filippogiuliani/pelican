@@ -12,6 +12,7 @@ import links
 import processing
 import search
 import storage
+import suggest
 from common import body, text, valid_date
 
 bp = Blueprint('documents', __name__)
@@ -146,6 +147,8 @@ def get_document(doc_id):
                               (doc_id,)).fetchone()
         creator = conn.execute('SELECT name FROM users WHERE id = ?', (d['created_by'],)).fetchone() if d['created_by'] else None
         duplicates = conn.execute('''SELECT COUNT(*) FROM imports WHERE duplicate_of = ? AND status = 'duplicate' ''', (doc_id,)).fetchone()[0]
+        # filing proposals for the empty fields, from the text and from earlier documents of the same issuer
+        d['suggestions'] = {} if d['deleted_at'] else suggest.suggestions(conn, d)
     d['tax_guess'] = api_tax.guess(d)   # what "proposed" means for this document
     d['has_preview'] = bool(d.pop('preview_name'))
     for k in ('stored_name', 'family_id'):
